@@ -129,6 +129,8 @@
 - 第三方图标服务不可达时自动回退到浏览器内置 favicon，不影响核心功能
 - 导出 JSON 不包含上传图片与图标缓存
 
+完整条款见[隐私政策](https://changeach.github.io/side-link-dock/privacy.html)。
+
 ---
 
 ## 技术实现
