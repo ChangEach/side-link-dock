@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Side Link Dock — 侧边栏网址导航扩展</title>
+  <meta name="description" content="把常用网址与浏览器书签收进侧边栏的浏览器扩展：快速访问、拼音搜索、分组管理、图标自定义。">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-soft: #f6f8fb;
+      --fg: #1f2328;
+      --fg-muted: #59636e;
+      --border: #d8dee4;
+      --accent: #0b57d0;
+      --accent-soft: #e8f0fe;
+      --card: #ffffff;
+      --shadow: 0 1px 3px rgba(31,35,40,.08), 0 8px 24px rgba(31,35,40,.06);
+      --code-bg: #f0f3f6;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --bg-soft: #161b22;
+        --fg: #e6edf3;
+        --fg-muted: #9198a1;
+        --border: #30363d;
+        --accent: #8ab4f8;
+        --accent-soft: #16243d;
+        --card: #161b22;
+        --shadow: 0 1px 3px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+        --code-bg: #21262d;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif;
+      color: var(--fg);
+      background: var(--bg);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    header { padding: 64px 0 40px; text-align: center; border-bottom: 1px solid var(--border); }
+    .logo { width: 96px; height: 96px; border-radius: 22px; box-shadow: var(--shadow); }
+    h1 { font-size: 2.4rem; margin: 18px 0 8px; letter-spacing: -.5px; }
+    .tagline { font-size: 1.12rem; color: var(--fg-muted); max-width: 640px; margin: 0 auto; }
+    .badges { margin: 22px 0 26px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    .badges img { height: 20px; }
+    .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 22px; border-radius: 10px; font-weight: 600; font-size: .95rem;
+      border: 1px solid var(--border); color: var(--fg); background: var(--card);
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-2px); box-shadow: var(--shadow); }
+    .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    @media (prefers-color-scheme: dark) { .btn.primary { color: #0d1117; } }
+
+    section { padding: 52px 0; border-bottom: 1px solid var(--border); }
+    h2 { font-size: 1.6rem; margin: 0 0 24px; letter-spacing: -.3px; }
+    h2 .num { color: var(--accent); font-variant-numeric: tabular-nums; margin-right: 8px; }
+
+    .shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .shot { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
+    .shot img { width: 100%; height: auto; display: block; }
+    .shot figcaption { padding: 10px 12px; font-size: .85rem; color: var(--fg-muted); text-align: center; border-top: 1px solid var(--border); }
+    @media (max-width: 820px) { .shots { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 480px) { .shots { grid-template-columns: 1fr; } }
+
+    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .feature { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; }
+    .feature .ico { font-size: 1.5rem; }
+    .feature h3 { margin: 8px 0 6px; font-size: 1.05rem; }
+    .feature p { margin: 0; color: var(--fg-muted); font-size: .92rem; }
+    @media (max-width: 820px) { .features { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 480px) { .features { grid-template-columns: 1fr; } }
+
+    .steps { counter-reset: step; list-style: none; padding: 0; margin: 0; }
+    .steps li { position: relative; padding: 10px 0 10px 46px; border-bottom: 1px dashed var(--border); }
+    .steps li:last-child { border-bottom: none; }
+    .steps li::before {
+      counter-increment: step; content: counter(step);
+      position: absolute; left: 0; top: 10px;
+      width: 30px; height: 30px; border-radius: 50%;
+      background: var(--accent-soft); color: var(--accent);
+      display: grid; place-items: center; font-weight: 700; font-size: .9rem;
+    }
+    code { background: var(--code-bg); padding: 2px 6px; border-radius: 6px; font-size: .88em; }
+    kbd {
+      display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: .85rem;
+      background: var(--card); border: 1px solid var(--border); box-shadow: 0 1px 0 var(--border);
+    }
+    .note { margin-top: 18px; padding: 14px 18px; background: var(--accent-soft); border-radius: 10px; color: var(--fg-muted); font-size: .9rem; }
+
+    footer { padding: 36px 0 56px; text-align: center; color: var(--fg-muted); font-size: .9rem; }
+    footer a { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <img class="logo" src="icons/icon128.png" alt="Side Link Dock 图标">
+      <h1>Side Link Dock</h1>
+      <p class="tagline">把常用网址与浏览器书签收进侧边栏。点开即用，可搜索、可分组、可拖拽排序，图标与主题都能自定义。</p>
+      <div class="badges">
+        <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License MIT">
+        <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" alt="version 1.0.0">
+        <img src="https://img.shields.io/badge/Manifest-V3-green.svg" alt="Manifest V3">
+        <img src="https://img.shields.io/badge/platform-Chrome%20%7C%20Edge-lightgrey.svg" alt="Chrome Edge">
+      </div>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/ChangEach/side-link-dock">查看 GitHub 仓库</a>
+        <a class="btn" href="https://github.com/ChangEach/side-link-dock/archive/refs/heads/main.zip">下载源码 ZIP</a>
+      </div>
+    </div>
+  </header>
+
+  <section>
+    <div class="wrap">
+      <h2><span class="num">01</span>界面预览</h2>
+      <div class="shots">
+        <figure class="shot"><img src="docs/screenshots/01-main.png" alt="侧边栏主界面"><figcaption>侧边栏主界面</figcaption></figure>
+        <figure class="shot"><img src="docs/screenshots/02-search.png" alt="搜索与拼音匹配"><figcaption>搜索与拼音匹配</figcaption></figure>
+        <figure class="shot"><img src="docs/screenshots/03-settings.png" alt="设置面板"><figcaption>设置面板</figcaption></figure>
+        <figure class="shot"><img src="docs/screenshots/04-dark.png" alt="深色主题"><figcaption>深色主题</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2><span class="num">02</span>功能特性</h2>
+      <div class="features">
+        <div class="feature"><div class="ico">🧭</div><h3>导航与分组</h3><p>按分类整理网址，拖拽排序、跨组移动，删除后可撤销。</p></div>
+        <div class="feature"><div class="ico">🔖</div><h3>我的书签</h3><p>只读接入浏览器书签树，支持文件夹下钻与面包屑返回。</p></div>
+        <div class="feature"><div class="ico">🔍</div><h3>智能搜索</h3><p>名称 / 网址实时搜索，支持拼音首字母，键盘上下选择、回车打开。</p></div>
+        <div class="feature"><div class="ico">🎨</div><h3>图标系统</h3><p>上传 / 高清 / 内置 favicon / 首字母四级来源，纯色 SVG 自动适配明暗主题。</p></div>
+        <div class="feature"><div class="ico">🌗</div><h3>主题外观</h3><p>15 组预设主题色 + 自定义取色器，三档图标尺寸，跟随系统明暗。</p></div>
+        <div class="feature"><div class="ico">💾</div><h3>数据与安全</h3><p>JSON 导入导出，数据全部本地存储，不收集、不上传任何用户信息。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2><span class="num">03</span>安装</h2>
+      <ol class="steps">
+        <li>下载或克隆本仓库到本地。</li>
+        <li>打开 <code>edge://extensions</code>（Chrome 为 <code>chrome://extensions</code>）。</li>
+        <li>开启右上角「开发者模式」。</li>
+        <li>点击「加载已解压的扩展程序」，选择仓库根目录（含 <code>manifest.json</code> 的那一层）。</li>
+        <li>点击工具栏图标打开侧边栏；快捷键可在 <code>edge://extensions/shortcuts</code> 修改。</li>
+      </ol>
+      <div class="note">无需 npm install、无需打包。修改源码后回到扩展详情页点「重新加载」即可生效。</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2><span class="num">04</span>快捷键</h2>
+      <div class="features">
+        <div class="feature"><h3>打开 / 关闭侧边栏</h3><p><kbd>Alt</kbd> + <kbd>N</kbd>，或点击工具栏图标</p></div>
+        <div class="feature"><h3>添加当前页</h3><p><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd>，或侧边栏右上角 + 按钮</p></div>
+        <div class="feature"><h3>搜索导航</h3><p><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 清空</p></div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap">
+      <p>基于 <a href="https://github.com/ChangEach/side-link-dock">Side Link Dock</a> · <a href="https://github.com/ChangEach/side-link-dock/blob/main/LICENSE">MIT License</a> © Side Link Dock contributors</p>
+      <p>纯原生 HTML + CSS + ES Module，Manifest V3，无构建步骤。</p>
+    </div>
+  </footer>
+</body>
+</html>
