@@ -4,6 +4,9 @@
 # 代码审查记录（含历史 bug 与踩坑细节，不随开源发布）
 CODE_REVIEW.md
 
+# 商店上传包（构建产物，不入库）
+*.zip
+
 # 系统文件
 .DS_Store
 Thumbs.db
