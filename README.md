@@ -2,6 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](manifest.json) [![Manifest V3](https://img.shields.io/badge/Manifest-V3-green.svg)](manifest.json) [![Platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge-lightgrey.svg)](#安装)
 
+🌐 **官网**：[changeach.github.io/side-link-dock](https://changeach.github.io/side-link-dock/)
+
 > 一个把常用网址与浏览器书签收进**侧边栏**的浏览器扩展。点开即用，可搜索、可分组、可拖拽排序，图标与主题都能自定义。
 
 基于 Chrome / Edge **Manifest V3**，纯原生 HTML + CSS + ES Module，**无需构建、无第三方运行时依赖**。所有数据默认只保存在本地浏览器，不上传任何服务器。
