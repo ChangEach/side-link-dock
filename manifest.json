@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Side Link Dock",
+  "version": "1.0.0",
+  "description": "侧边栏网址导航：快速访问、搜索和管理常用网址与书签。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["sidePanel", "storage", "favicon", "bookmarks", "tabs"],
+  "host_permissions": ["https://favicondl.com/*"],
+  "action": {
+    "default_title": "点击打开导航",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+N",
+        "mac": "Alt+N"
+      },
+      "description": "打开或关闭导航边栏",
+      "global": false
+    },
+    "add-current-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+N",
+        "mac": "Alt+Shift+N"
+      },
+      "description": "添加当前页到导航",
+      "global": false
+    }
+  }
+}

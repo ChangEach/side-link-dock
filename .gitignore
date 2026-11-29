@@ -1,0 +1,10 @@
+# 工作区内部记录（开发日志、上下文）
+.workbuddy/
+
+# 代码审查记录（含历史 bug 与踩坑细节，不随开源发布）
+CODE_REVIEW.md
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
