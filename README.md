@@ -1,6 +1,6 @@
 # Side Link Dock
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](manifest.json) [![Manifest V3](https://img.shields.io/badge/Manifest-V3-green.svg)](manifest.json) [![Platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge-lightgrey.svg)](#安装)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](manifest.json) [![Manifest V3](https://img.shields.io/badge/Manifest-V3-green.svg)](manifest.json) [![Platform](https://img.shields.io/badge/platform-Edge-blueviolet.svg)](#安装)
 
 🌐 **官网**：[changeach.github.io/side-link-dock](https://changeach.github.io/side-link-dock/)
 
@@ -76,17 +76,21 @@
 
 ## 安装
 
-### 方式 A：从扩展商店安装（推荐）
+### Edge 用户：从加载项商店安装（推荐）
 
-在 Microsoft Edge 加载项商店或 Chrome 网上应用店搜索 **Side Link Dock**，点击获取即可。
+在 **Microsoft Edge 加载项商店**搜索 **Side Link Dock**，点击获取即可。这是最简单的方式，推荐 Edge 用户使用。
 
-### 方式 B：本地加载（开发者模式）
+> 本扩展目前**仅在 Edge 加载项商店发布**，暂未在 Chrome 网上应用店上架。
+
+### Chrome 用户 / 从源码安装：开发者模式本地加载
+
+Chrome 用户请通过开发者模式加载本扩展（扩展本身兼容 Chromium 内核，可正常运行）：
 
 1. 下载或克隆本仓库到本地
-2. 打开 `edge://extensions`（Chrome 为 `chrome://extensions`）
+2. Chrome 打开 `chrome://extensions`（Edge 用户则为 `edge://extensions`）
 3. 打开右上角「**开发者模式**」
 4. 点击「**加载已解压的扩展程序**」，选择本仓库根目录（即包含 `manifest.json` 的那一层）
-5. 点击工具栏中的扩展图标，或在地址栏输入 `edge://extensions/shortcuts` 检查 / 修改快捷键
+5. 点击工具栏中的扩展图标；Chrome 用户可在地址栏输入 `chrome://extensions/shortcuts`、Edge 用户为 `edge://extensions/shortcuts` 检查 / 修改快捷键
 
 > 无需 npm install、无需打包。修改源码后回到扩展详情页点「重新加载」即可生效。
 
