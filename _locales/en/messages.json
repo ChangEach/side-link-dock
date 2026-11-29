@@ -1,0 +1,17 @@
+{
+  "extName": {
+    "message": "Side Link Dock"
+  },
+  "extDesc": {
+    "message": "Side panel navigation: quickly access, search, and manage your favorite websites and bookmarks."
+  },
+  "actionTitle": {
+    "message": "Click to open navigation"
+  },
+  "cmdOpenPanel": {
+    "message": "Open or close the navigation panel"
+  },
+  "cmdAddPage": {
+    "message": "Add current page to navigation"
+  }
+}

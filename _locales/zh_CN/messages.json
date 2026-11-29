@@ -1,0 +1,17 @@
+{
+  "extName": {
+    "message": "Side Link Dock"
+  },
+  "extDesc": {
+    "message": "侧边栏网址导航：快速访问、搜索和管理常用网址与书签。"
+  },
+  "actionTitle": {
+    "message": "点击打开导航"
+  },
+  "cmdOpenPanel": {
+    "message": "打开或关闭导航边栏"
+  },
+  "cmdAddPage": {
+    "message": "添加当前页到导航"
+  }
+}
