@@ -79,7 +79,7 @@
 ### Edge 用户：从加载项商店安装（推荐）
 
 在 **Microsoft Edge 加载项商店**搜索 **Side Link Dock**，点击获取即可。这是最简单的方式，推荐 Edge 用户使用。
-
+如果搜索不到，请直接访问https://microsoftedge.microsoft.com/addons/detail/keplgeoaaghghkknblbfhbkbghejdhoc
 > 本扩展目前**仅在 Edge 加载项商店发布**，暂未在 Chrome 网上应用店上架。
 
 ### Chrome 用户 / 从源码安装：开发者模式本地加载
