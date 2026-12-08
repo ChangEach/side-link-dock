@@ -31,8 +31,8 @@
 
 ## 安装
 
-- **Edge**：在 Microsoft Edge 加载项商店搜索 **Side Link Dock** 并安装。如果搜索不到，请直接访问https://microsoftedge.microsoft.com/addons/detail/keplgeoaaghghkknblbfhbkbghejdhoc
-- **Chrome / 源码**：下载仓库 → 打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择仓库根目录。
+- **Edge**：在 Microsoft Edge 加载项商店搜索 **Side Link Dock** 并安装。如果搜索不到，请直接访问 https://microsoftedge.microsoft.com/addons/detail/keplgeoaaghghkknblbfhbkbghejdhoc
+- **Chrome / 源码**：Chrome 网上应用店暂未上架；下载仓库 → 打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择仓库根目录。
 
 无需构建、无第三方运行时依赖。修改源码后在扩展详情页点「重新加载」即可。
 
