@@ -654,7 +654,7 @@ function renderSettings() {
             </svg>
           </button>
         </strong>
-        <small>同步分类、导航与设置选项，不涉及导航图标与浏览器书签</small>
+        <small>仅同步分类与导航项；不含设置选项、图标图片与浏览器书签</small>
       </div>
       <button type="button" id="toggle-gist-sync" class="switch" role="switch" aria-checked="${syncCfg.enabled}" aria-label="启用 Gist 同步"></button>
     </div>
@@ -679,7 +679,7 @@ function renderSettings() {
     <div class="settings-row">
       <div class="settings-label">
         <strong>离线数据备份</strong>
-        <small>JSON：不包含上传图片与图标缓存</small>
+        <small>JSON：仅含分类与导航项，不含设置、上传图片与图标缓存</small>
       </div>
       <div class="backup-actions">
         <button type="button" id="export-data-btn" class="btn">导出</button>
@@ -1043,7 +1043,6 @@ function exportBackup() {
     exportedAt: new Date().toISOString(),
     categories: state.categories,
     navItems: state.navItems,
-    settings: state.settings,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -1080,15 +1079,15 @@ function parseBackup(text) {
       }
       return item;
     });
-  const settings = data.settings && typeof data.settings === 'object' ? data.settings : null;
-  return { categories, navItems, settings };
+  // 设置选项不属于备份内容：旧备份里即使带 settings 也忽略，导入不改本地设置。
+  return { categories, navItems };
 }
 
 function showImportConfirm(data) {
   showModal(`
     <div class="modal" id="import-panel">
       <h2>导入备份</h2>
-      <p>读到 ${data.categories.length} 个分类、${data.navItems.length} 个导航项。请选择导入方式。</p>
+      <p>读到 ${data.categories.length} 个分类、${data.navItems.length} 个导航项。请选择导入方式（不会改动本地设置）。</p>
       <div class="modal-actions">
         <button type="button" class="btn" data-close-modal>取消</button>
         <button type="button" class="btn" id="import-merge">合并</button>
@@ -1103,8 +1102,6 @@ async function applyImport(data, overwrite) {
   if (overwrite) {
     state.categories = data.categories;
     state.navItems = data.navItems;
-    if (data.settings) state.settings = { ...state.settings, ...data.settings };
-    await saveSettings(state.settings);
   } else {
     const categoryIds = new Set(state.categories.map((c) => c.id));
     for (const category of data.categories) {

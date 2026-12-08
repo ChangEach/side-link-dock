@@ -70,7 +70,7 @@
       <li><code>IndexedDB</code> — icons you upload and high-resolution icons cached from the icon service.</li>
       <li><code>chrome.storage.session</code> — a temporary value used only to pass the current page to the "Add current page" action.</li>
     </ul>
-    <p>You can export your data as JSON, import it back, or reset to defaults at any time from the settings panel. Uninstalling the extension removes its local data.</p>
+    <p>You can export your categories and navigation links as JSON, import them back, or reset to defaults at any time from the settings panel. Settings are not included in backups and stay on each device. Uninstalling the extension removes its local data.</p>
 
     <h2>3. Permissions and why they are used</h2>
     <table>
@@ -90,7 +90,7 @@
     <p>To provide sharper icons, the extension may request website icons from the public service <a href="https://favicondl.com/">favicondl.com</a>. Only the <strong>domain name</strong> of a site is sent (for example, <code>example.com</code>) — never your full browsing URL, personal information, or navigation data. If the service is unavailable, the extension falls back to the browser's built-in favicon.</p>
 
     <h2>5. Optional Gist sync</h2>
-    <p>Sync is off by default. If you enable it, the extension asks for a GitHub Personal Access Token with only the <code>gist</code> scope and stores it locally in <code>chrome.storage.local</code>. Your categories, navigation titles and URLs, settings, and deletion metadata are serialized into a JSON file inside a <strong>private Gist</strong> you own. Browser bookmarks, icon caches, browsing history, and your token are never written into the Gist. You can revoke the token or delete the Gist at any time.</p>
+    <p>Sync is off by default. If you enable it, the extension asks for a GitHub Personal Access Token with only the <code>gist</code> scope and stores it locally in <code>chrome.storage.local</code>. Your categories, navigation titles and URLs, and deletion metadata are serialized into a JSON file inside a <strong>private Gist</strong> you own. Settings stay on each device and are never synced. Browser bookmarks, icon caches, browsing history, and your token are never written into the Gist. You can revoke the token or delete the Gist at any time.</p>
 
     <h2>6. Data sharing</h2>
     <p>We do not sell, share, or transfer your data to any third party. We do not use your data for advertising, analytics, profiling, or any purpose unrelated to the extension's single purpose. The extension has no accounts, no telemetry, and no remote code. The optional Gist sync described above is the only case where data leaves your device, and it goes only to GitHub under your own token.</p>

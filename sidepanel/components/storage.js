@@ -251,15 +251,17 @@ export async function saveSyncState(state) {
 }
 
 // 远端合并结果写回：避免被 stampAndSave 当成用户本地修改
+// settings 可选：Gist 同步只写分类/导航，不碰各设备本地的设置选项。
 export async function writeRemoteData({ categories, navItems, settings, syncState }) {
   const state = ensureSyncState(syncState);
   state.applyingRemote = true;
-  await chrome.storage.local.set({
+  const payload = {
     [KEYS.categories]: categories,
     [KEYS.navItems]: navItems,
-    [KEYS.settings]: settings,
     [KEYS.syncState]: state,
-  });
+  };
+  if (settings !== undefined) payload[KEYS.settings] = settings;
+  await chrome.storage.local.set(payload);
   state.applyingRemote = false;
   await chrome.storage.local.set({ [KEYS.syncState]: state });
   return state;

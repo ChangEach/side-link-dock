@@ -71,7 +71,7 @@ chrome.commands.onCommand.addListener((command) => {
 const SYNC_ALARM = 'side-link-dock-sync';
 const DEBOUNCE_ALARM = 'side-link-dock-sync-debounce';
 
-async function broadcast(message) {
+function broadcast(message) {
   try {
     const result = chrome.runtime.sendMessage(message);
     if (result && typeof result.catch === 'function') result.catch(() => {});
@@ -86,7 +86,7 @@ async function ensureSyncAlarm() {
     await chrome.alarms.clear(SYNC_ALARM);
     return;
   }
-  const minutes = Math.max(1, Number(settings.intervalMinutes) || 15);
+  const minutes = Math.max(1, Number(settings.intervalMinutes) || 30);
   const existing = await chrome.alarms.get(SYNC_ALARM);
   if (!existing || Math.abs((existing.periodInMinutes || 0) - minutes) > 0.01) {
     await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: minutes });
@@ -103,7 +103,10 @@ chrome.runtime.onInstalled.addListener(() => { void ensureSyncAlarm(); });
 chrome.runtime.onStartup.addListener(() => { void ensureSyncAlarm(); });
 void ensureSyncAlarm();
 
-// 本地数据变化：用一次性 alarm 做防抖；SW 被回收后闹钟仍然存在
+// 本地数据变化：用一次性 alarm 做防抖；SW 被回收后闹钟仍然存在。
+// 判定是否远端写回必须基于本次事件自带的新值快照：writeRemoteData 会在同一批次里
+// 把 applyingRemote=true 与数据一起写入，随后立刻改回 false。若在此处再次读取
+// storage，读到的几乎总是已复位的 false，会把远端写回误判成本地改动。
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes.syncSettings) void ensureSyncAlarm();
@@ -112,10 +115,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     return Boolean(change) && JSON.stringify(change.oldValue) !== JSON.stringify(change.newValue);
   });
   if (!dataChanged) return;
-  chrome.storage.local.get('syncState', ({ syncState }) => {
-    if (syncState && syncState.applyingRemote) return;
-    chrome.alarms.create(DEBOUNCE_ALARM, { when: Date.now() + 30000 });
-  });
+  const remoteWrite = changes.syncState && changes.syncState.newValue
+    && changes.syncState.newValue.applyingRemote === true;
+  if (remoteWrite) return;
+  chrome.alarms.create(DEBOUNCE_ALARM, { when: Date.now() + 30000 });
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {

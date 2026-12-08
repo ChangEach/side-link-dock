@@ -1,6 +1,6 @@
-// Gist 同步引擎：把扩展自身数据（分类 / 导航 / 设置）作为 JSON 快照存到私有 Gist。
+// Gist 同步引擎：把扩展自身的分类与导航数据作为 JSON 快照存到私有 Gist。
 // 冲突策略：LWW（updatedAt，平局用 updatedBy）+ tombstone（删除不复活）。
-// 不上传图标 Blob、书签路径、展开状态。
+// 不上传设置选项、图标 Blob、书签路径、展开状态；设置始终以各设备本地值为准。
 
 import {
   loadState,
@@ -15,7 +15,7 @@ import {
 const API_BASE = 'https://api.github.com';
 const FILE_NAME = 'side-link-dock.json';
 const API_VERSION = '2026-03-10';
-const SETTING_KEY = '__settings__';
+const LEGACY_SETTINGS_KEY = '__settings__'; // 旧版本遗留元数据，读取与写入时都要剔除
 const LOCK_MS = 5 * 60 * 1000;
 
 function apiError(status, detail) {
@@ -74,8 +74,9 @@ export function parseSnapshot(text) {
   return data;
 }
 
-export function buildSnapshot(categories, navItems, settings, syncState, overrides = {}) {
+export function buildSnapshot(categories, navItems, syncState, overrides = {}) {
   const meta = { ...(syncState.entities || {}) };
+  delete meta[LEGACY_SETTINGS_KEY];
   const now = Date.now();
   const deviceId = syncState.deviceId;
   // 老数据/首次启用时可能没有元数据：补齐后再上传，避免双方都认为对方缺 meta 而反复推送
@@ -95,12 +96,6 @@ export function buildSnapshot(categories, navItems, settings, syncState, overrid
       };
     }
   });
-  if (!meta.__settings__) {
-    meta.__settings__ = {
-      kind: 'setting', updatedAt: now, updatedBy: deviceId, order: 0,
-      fingerprint: JSON.stringify(settings),
-    };
-  }
   return {
     format: 1,
     schemaVersion: 2,
@@ -110,7 +105,6 @@ export function buildSnapshot(categories, navItems, settings, syncState, overrid
     deviceId,
     categories,
     navItems,
-    settings,
     meta,
     tombstones: Object.values(syncState.tombstones || {}),
   };
@@ -134,7 +128,7 @@ async function getGist(gistId, token, etag = '') {
 }
 
 async function patchGist(gistId, token, snapshot) {
-  await apiRequest(`/gists/${gistId}`, token, {
+  const response = await apiRequest(`/gists/${gistId}`, token, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -142,6 +136,7 @@ async function patchGist(gistId, token, snapshot) {
       files: { [FILE_NAME]: { content: JSON.stringify(snapshot) } },
     }),
   });
+  return response.headers.get('etag') || '';
 }
 
 async function createGist(token, snapshot) {
@@ -156,7 +151,7 @@ async function createGist(token, snapshot) {
   });
   const data = await response.json();
   if (!data || !data.id) throw apiError(500, '创建 Gist 失败');
-  return data.id;
+  return { id: data.id, etag: response.headers.get('etag') || '' };
 }
 
 function metaWinner(localMeta, remoteMeta, id) {
@@ -181,11 +176,42 @@ function sortByOrder(list, meta) {
   });
 }
 
+// 比较两个对象的内容是否一致（键顺序无关）。
+function objectsEqual(a, b) {
+  const ka = Object.keys(a || {}).sort();
+  const kb = Object.keys(b || {}).sort();
+  return ka.length === kb.length && ka.every((key, i) => key === kb[i]
+    && JSON.stringify(a[key]) === JSON.stringify(b[key]));
+}
+
+// 计算列表的"内容签名"：id + 顺序 + 各字段指纹，忽略 updatedAt/updatedBy。
+// 时间戳只用于冲突裁决，内容相同却时间戳不同不应触发推送。
+function listSignature(list, meta, fingerprint) {
+  return (list || [])
+    .map((item) => [
+      item.id,
+      Number(meta && meta[item.id] && meta[item.id].order) || 0,
+      fingerprint(item),
+    ].join('\u0001'))
+    .sort()
+    .join('\u0002');
+}
+
+function tombstoneSignature(list) {
+  return (list || [])
+    .map((t) => [t.id, Number(t.deletedAt) || 0].join('\u0001'))
+    .sort()
+    .join('\u0002');
+}
+
 // 纯函数：合并本地与远端快照，返回待写回的数据和是否需要推送。
+// pushRequired 由"合并结果是否与远端一致"决定，而不是由 LWW 胜者归属决定：
+// 平局时 metaWinner 偏向本地，但内容一致时无需推送，避免每次同步都写 Gist。
 export function mergeSnapshots(local, remote, syncState) {
   const localMeta = (syncState && syncState.entities) || {};
   const remoteMeta = (remote && remote.meta) || {};
   const mergedMeta = { ...localMeta };
+  delete mergedMeta[LEGACY_SETTINGS_KEY];
   const tombstones = {};
 
   for (const tombstone of [
@@ -199,7 +225,11 @@ export function mergeSnapshots(local, remote, syncState) {
     }
   }
 
-  let pushRequired = false;
+  const categoryFingerprint = (item) => JSON.stringify([item.id, item.name, item.isBuiltin]);
+  const navFingerprint = (item) => JSON.stringify([
+    item.id, item.title, item.url, item.category, item.icon || null, item.isBuiltin,
+  ]);
+
   const mergeList = (localList, remoteList, kind, fingerprint) => {
     const lMap = new Map((localList || []).map((item) => [item.id, item]));
     const rMap = new Map((remoteList || []).map((item) => [item.id, item]));
@@ -212,26 +242,23 @@ export function mergeSnapshots(local, remote, syncState) {
       const meta = winner ? { ...winner.meta } : {};
       const updatedAt = Number(meta.updatedAt) || 0;
       const tomb = tombstones[id];
-      const tombWins = tomb && (Number(tomb.deletedAt) || 0) > updatedAt;
+      const tombAt = tomb ? (Number(tomb.deletedAt) || 0) : -1;
+      // 墓碑要与"仍存活那一侧"的更新时间比较，而不是与 winner.meta 比较：
+      // 本地删除时，删除实体的 updatedAt 与墓碑 deletedAt 是同一时刻，用 winner 会让墓碑永远失效。
+      // 用 >= 保证同一时刻的显式删除优先于存活副本。
+      const remoteDeleted = tomb && tombAt >= (Number(localMeta[id] && localMeta[id].updatedAt) || 0)
+        && tomb.deviceId !== syncState.deviceId;
+      const localDeleted = tomb && tombAt >= (Number(remoteMeta[id] && remoteMeta[id].updatedAt) || 0);
 
       if (l && r) {
-        if (winner && winner.source === 'remote') {
-          out.push(r);
-        } else {
-          out.push(l);
-          pushRequired = true;
-        }
+        out.push(winner && winner.source === 'remote' ? r : l);
       } else if (l && !r) {
-        if (tombWins && tomb.deviceId !== syncState.deviceId) {
-          // 远端明确删除过，本地旧副本让位
-        } else {
+        if (!remoteDeleted) {
           out.push(l);
-          pushRequired = true;
         }
       } else if (!l && r) {
-        if (tombWins) {
-          // 墓碑仍有效，不恢复
-        } else {
+        // 墓碑仍有效，不恢复；下方统一检测出合并结果与远端不一致，会推送删除
+        if (!localDeleted) {
           out.push(r);
         }
       }
@@ -249,26 +276,10 @@ export function mergeSnapshots(local, remote, syncState) {
     return sortByOrder(out, mergedMeta);
   };
 
-  const categories = mergeList(local.categories, remote && remote.categories, 'category',
-    (item) => JSON.stringify([item.id, item.name, item.isBuiltin]));
-  const navItems = mergeList(local.navItems, remote && remote.navItems, 'nav',
-    (item) => JSON.stringify([item.id, item.title, item.url, item.category, item.icon || null, item.isBuiltin]));
+  const categories = mergeList(local.categories, remote && remote.categories, 'category', categoryFingerprint);
+  const navItems = mergeList(local.navItems, remote && remote.navItems, 'nav', navFingerprint);
 
-  const settingWinner = metaWinner(localMeta, remoteMeta, SETTING_KEY);
-  let settings = local.settings;
-  if (settingWinner && settingWinner.source === 'remote' && remote && remote.settings) {
-    // 合并默认值，避免远端旧快照缺字段导致设置面板异常
-    settings = { ...local.settings, ...remote.settings };
-  } else {
-    pushRequired = true;
-  }
-  mergedMeta[SETTING_KEY] = {
-    kind: 'setting',
-    updatedAt: Number(settingWinner && settingWinner.meta.updatedAt) || Date.now(),
-    updatedBy: (settingWinner && settingWinner.meta.updatedBy) || syncState.deviceId,
-    order: 0,
-    fingerprint: JSON.stringify(settings),
-  };
+  // 设置选项不参与同步：各设备保留本地值，旧快照里的 settings / __settings__ 均忽略。
 
   // 墓碑清理：超过 30 天且远端快照已确认存在该墓碑，才允许移除
   const remoteTombMap = new Map(((remote && remote.tombstones) || []).map((t) => [t.id, t]));
@@ -282,12 +293,19 @@ export function mergeSnapshots(local, remote, syncState) {
     }
   });
 
+  const mergedTombstones = Object.values(tombstones);
+  const pushRequired = !remote
+    || listSignature(categories, mergedMeta, categoryFingerprint)
+      !== listSignature(remote.categories, remoteMeta, categoryFingerprint)
+    || listSignature(navItems, mergedMeta, navFingerprint)
+      !== listSignature(remote.navItems, remoteMeta, navFingerprint)
+    || tombstoneSignature(mergedTombstones) !== tombstoneSignature(remote.tombstones);
+
   return {
     categories,
     navItems,
-    settings,
     meta: mergedMeta,
-    tombstones: Object.values(tombstones),
+    tombstones: mergedTombstones,
     pushRequired,
     epochChanged,
     remoteChanged: Boolean(remote && remote.revision !== syncState.lastSyncedRevision),
@@ -307,6 +325,24 @@ export async function getSyncStatus() {
   };
 }
 
+// 快照成功提交到 Gist 后，统一把本地同步状态收敛到"已同步"：
+// 这些字段在首次创建、覆盖远端、常规推送三处完全一致，抽出来避免漏改导致状态漂移。
+function commitSnapshot(state, snapshot, { revision, etag, syncEpoch } = {}) {
+  const next = { ...state };
+  next.revision = revision != null ? revision : snapshot.revision;
+  next.lastSyncedRevision = next.revision;
+  next.lastSyncAt = Date.now();
+  next.lastError = '';
+  next.dirty = false;
+  next.etag = etag || '';
+  next.syncEpoch = syncEpoch != null ? syncEpoch : (Number(state.syncEpoch) || 1);
+  next.entities = Object.fromEntries(
+    Object.entries(snapshot.meta || {}).filter(([key]) => key !== LEGACY_SETTINGS_KEY),
+  );
+  next.tombstones = Object.fromEntries(snapshot.tombstones.map((t) => [t.id, t]));
+  return next;
+}
+
 // 首次配置或切换 Gist：mode = 'local'（本地覆盖远端）| 'remote'（远端覆盖本地）
 export async function setupGist({ token, gistId, mode = 'local' } = {}) {
   const syncSettings = await loadSyncSettings();
@@ -318,71 +354,43 @@ export async function setupGist({ token, gistId, mode = 'local' } = {}) {
   const state = await loadSyncState();
 
   if (!finalGistId) {
-    const snapshot = buildSnapshot(local.categories, local.navItems, local.settings, state, { revision: 1 });
-    const createdId = await createGist(finalToken, snapshot);
-    await saveSyncSettings({ ...syncSettings, token: finalToken, gistId: createdId, enabled: true });
-    const next = await loadSyncState();
-    next.revision = 1;
-    next.lastSyncedRevision = 1;
-    next.lastSyncAt = Date.now();
-    next.lastError = '';
-    next.dirty = false;
-    next.entities = snapshot.meta;
-    next.tombstones = Object.fromEntries(snapshot.tombstones.map((t) => [t.id, t]));
+    const snapshot = buildSnapshot(local.categories, local.navItems, state, { revision: 1 });
+    const created = await createGist(finalToken, snapshot);
+    await saveSyncSettings({ ...syncSettings, token: finalToken, gistId: created.id, enabled: true });
+    const next = commitSnapshot(await loadSyncState(), snapshot, { revision: 1, etag: created.etag });
     await saveSyncState(next);
-    return { ok: true, gistId: createdId };
+    return { ok: true, gistId: created.id };
   }
 
   const pulled = await getGist(finalGistId, finalToken);
   if (!pulled.snapshot) {
-    const snapshot = buildSnapshot(local.categories, local.navItems, local.settings, state, { revision: 1 });
-    await patchGist(finalGistId, finalToken, snapshot);
+    const snapshot = buildSnapshot(local.categories, local.navItems, state, { revision: 1 });
+    const newEtag = await patchGist(finalGistId, finalToken, snapshot);
     await saveSyncSettings({ ...syncSettings, token: finalToken, gistId: finalGistId, enabled: true });
-    const next = await loadSyncState();
-    next.revision = 1;
-    next.lastSyncedRevision = 1;
-    next.lastSyncAt = Date.now();
-    next.lastError = '';
-    next.dirty = false;
-    next.etag = pulled.etag;
-    next.entities = snapshot.meta;
-    next.tombstones = Object.fromEntries(snapshot.tombstones.map((t) => [t.id, t]));
+    const next = commitSnapshot(await loadSyncState(), snapshot, {
+      revision: 1, etag: newEtag || pulled.etag,
+    });
     await saveSyncState(next);
     return { ok: true, gistId: finalGistId };
   }
 
   if (mode === 'remote') {
     const merged = mergeSnapshots(local, pulled.snapshot, state);
+    const committed = commitSnapshot(state, {
+      meta: merged.meta,
+      tombstones: merged.tombstones,
+    }, { revision: pulled.snapshot.revision, etag: pulled.etag });
     await writeRemoteData({
       categories: merged.categories,
       navItems: merged.navItems,
-      settings: merged.settings,
-      syncState: {
-        ...state,
-        entities: merged.meta,
-        tombstones: Object.fromEntries(merged.tombstones.map((t) => [t.id, t])),
-        revision: pulled.snapshot.revision,
-        lastSyncedRevision: pulled.snapshot.revision,
-        etag: pulled.etag,
-        lastSyncAt: Date.now(),
-        lastError: '',
-        dirty: false,
-      },
+      syncState: committed,
     });
   } else {
-    const snapshot = buildSnapshot(local.categories, local.navItems, local.settings, state, {
+    const snapshot = buildSnapshot(local.categories, local.navItems, state, {
       revision: (Number(pulled.snapshot.revision) || 0) + 1,
     });
-    await patchGist(finalGistId, finalToken, snapshot);
-    const next = await loadSyncState();
-    next.revision = snapshot.revision;
-    next.lastSyncedRevision = snapshot.revision;
-    next.etag = pulled.etag;
-    next.lastSyncAt = Date.now();
-    next.lastError = '';
-    next.dirty = false;
-    next.entities = snapshot.meta;
-    next.tombstones = Object.fromEntries(snapshot.tombstones.map((t) => [t.id, t]));
+    const newEtag = await patchGist(finalGistId, finalToken, snapshot);
+    const next = commitSnapshot(await loadSyncState(), snapshot, { etag: newEtag || pulled.etag });
     await saveSyncState(next);
   }
   await saveSyncSettings({ ...syncSettings, token: finalToken, gistId: finalGistId, enabled: true });
@@ -405,7 +413,17 @@ export async function syncNow() {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const local = await loadState();
       state = await loadSyncState();
-      const pulled = await getGist(syncSettings.gistId, syncSettings.token);
+      // 带 ETag 条件请求：仅当本地无待推送改动时才可跳过，否则本地改动会永远推不上去。
+      const etag = state.dirty ? '' : (state.etag || '');
+      const pulled = await getGist(syncSettings.gistId, syncSettings.token, etag);
+      if (pulled.status === 304) {
+        const current = await loadSyncState();
+        current.lastSyncAt = Date.now();
+        current.lastError = '';
+        current.lockUntil = 0;
+        await saveSyncState(current);
+        return { ok: true, pushed: false, cached: true };
+      }
       const remote = pulled.snapshot;
       const merged = mergeSnapshots(local, remote, state);
       const baseRevision = Math.max(Number(state.revision) || 0, Number(remote && remote.revision) || 0);
@@ -424,7 +442,6 @@ export async function syncNow() {
       await writeRemoteData({
         categories: merged.categories,
         navItems: merged.navItems,
-        settings: merged.settings,
         syncState: nextState,
       });
 
@@ -435,19 +452,12 @@ export async function syncNow() {
       }
 
       const snapshot = buildSnapshot(
-        merged.categories, merged.navItems, merged.settings, nextState,
+        merged.categories, merged.navItems, nextState,
         { revision: baseRevision + 1 },
       );
       try {
-        await patchGist(syncSettings.gistId, syncSettings.token, snapshot);
-        const finalState = await loadSyncState();
-        finalState.revision = snapshot.revision;
-        finalState.lastSyncedRevision = snapshot.revision;
-        finalState.dirty = false;
-        finalState.lastSyncAt = Date.now();
-        finalState.lastError = '';
-        finalState.entities = snapshot.meta;
-        finalState.tombstones = Object.fromEntries(snapshot.tombstones.map((t) => [t.id, t]));
+        const newEtag = await patchGist(syncSettings.gistId, syncSettings.token, snapshot);
+        const finalState = commitSnapshot(await loadSyncState(), snapshot, { etag: newEtag || pulled.etag });
         await saveSyncState(finalState);
         return { ok: true, pushed: true };
       } catch (error) {
