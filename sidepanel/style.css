@@ -706,6 +706,22 @@ body {
 .settings-label { flex: 1; }
 .settings-label strong { display: block; font-size: 13px; font-weight: 500; }
 .settings-label small { color: var(--text-secondary); font-size: 11px; }
+.help-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  vertical-align: -2px;
+  cursor: pointer;
+}
+.help-icon svg { width: 13px; height: 13px; }
+.help-icon:hover { color: var(--accent); }
 
 .switch {
   position: relative;
