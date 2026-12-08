@@ -9,6 +9,8 @@ import {
   saveBookmarkPath,
   loadExpanded,
   saveExpanded,
+  loadSyncSettings,
+  loadSyncState,
   DEFAULT_BOOKMARK_POSITION,
 } from './components/storage.js';
 import { getLetterStyle, firstLetter, resolveIcon } from './components/favicon.js';
@@ -16,7 +18,7 @@ import { observeIcons, upgradeIconsForHost } from './components/icon-observer.js
 import { storeUpload, resolveUpload, preloadUploads, deleteUpload } from './components/uploaded-icons.js';
 import { fetchHighResUrl, preloadHighRes, hydrateFromStorage, batchFetchHighRes, peekHighResUrl, peekHighResPolarity, getCachedHighResUrl, isHighResCached } from './components/highres-icon.js';
 import { applyThemeColor, PRESET_COLORS, DEFAULT_THEME_COLOR, normalizeColor, hslToHex, hexToHue, swatchPair } from './components/theme-color.js';
-import { reorderCategories, moveNavItem } from './components/reorder.js';
+import { reorderCategories, moveNavItem, insertNavItem } from './components/reorder.js';
 import {
   BOOKMARKS_CATEGORY_ID,
   loadBookmarkTree,
@@ -48,7 +50,7 @@ function applyIconSize(size) {
 const state = {
   categories: [],
   navItems: [],
-  settings: { enableUrlDirect: true, iconSize: DEFAULT_ICON_SIZE, rememberBookmarkPath: true, autoExpandGroups: false, bookmarkPosition: DEFAULT_BOOKMARK_POSITION, themeColor: DEFAULT_THEME_COLOR, themePresetId: 'default-blue' },
+  settings: { enableUrlDirect: true, iconSize: DEFAULT_ICON_SIZE, rememberBookmarkPath: true, bookmarkPosition: DEFAULT_BOOKMARK_POSITION, themeColor: DEFAULT_THEME_COLOR, themePresetId: 'default-blue' },
   searchQuery: '',
   searchSelection: -1,  // 搜索结果键盘选中序号
   expanded: new Set(),   // 用户主动展开的分类 id；默认为空即全部折叠
@@ -60,6 +62,8 @@ const state = {
   isDark: false,        // 浏览器当前明暗（matchMedia 读取）
   bookmarkTree: null,   // 浏览器书签树（只读）
   bookmarkPath: [],     // 当前下钻路径（文件夹 id 数组）
+  syncSettings: { enabled: false, token: '', gistId: '', intervalMinutes: 30 },
+  syncStatus: { lastSyncAt: 0, lastError: '', dirty: false, revision: 0 },
 };
 
 const el = {
@@ -74,8 +78,9 @@ const el = {
   toastRoot: document.getElementById('toast-root'),
 };
 
-// 拖拽会话：type 区分分类/导航，dragId 为源 id；落点由 dragover 实时计算。
-const dragSession = { type: null, dragId: null, targetId: null, targetCategory: null, position: 'before', slotKey: null };
+// 拖拽会话：type 区分分类/导航/书签，dragId 为源 id；落点由 dragover 实时计算。
+// bookmark：从书签链接拖出时暂存 {title, url}，供 drop 时新建导航项（书签本身只读）。
+const dragSession = { type: null, dragId: null, bookmark: null, targetId: null, targetCategory: null, position: 'before', slotKey: null };
 
 // 分组拖拽的自定义拖影元素：紧凑小标签，用完即销毁
 let dragGhostLabel = null;
@@ -126,7 +131,35 @@ function hitTestFromSnapshot(x, y) {
     // 导致空位落入错误分类；用 6px/8px 小幅容差即可覆盖网格边缘又不跨界。
     if (y < g.rect.top - 6 || y > g.rect.bottom + 6) continue;
     if (x < g.rect.left - 8 || x > g.rect.right + 8) continue;
+    if (!g.items.length) continue;
+
+    // 先按行锁定，再在同一行内找最近图标。
+    // 最后一排的空白格没有图标节点，直接取"全网格最近图标"时，鼠标会被
+    // 上一行同列的图标吸走，空位落到上一行。行距相等时偏好下一行，避免偏上。
+    const rows = new Map();
     for (const candidate of g.items) {
+      const key = Math.round(candidate.rect.top);
+      let row = rows.get(key);
+      if (!row) {
+        row = { top: candidate.rect.top, bottom: candidate.rect.bottom, items: [] };
+        rows.set(key, row);
+      }
+      row.top = Math.min(row.top, candidate.rect.top);
+      row.bottom = Math.max(row.bottom, candidate.rect.bottom);
+      row.items.push(candidate);
+    }
+    let row = null;
+    let rowGap = Infinity;
+    for (const candidateRow of rows.values()) {
+      const gap = y < candidateRow.top ? candidateRow.top - y
+        : y > candidateRow.bottom ? y - candidateRow.bottom : 0;
+      if (gap < rowGap - 0.5 || (Math.abs(gap - rowGap) <= 0.5 && row && candidateRow.top > row.top)) {
+        rowGap = gap;
+        row = candidateRow;
+      }
+    }
+    if (!row) continue;
+    for (const candidate of row.items) {
       const cx = candidate.rect.left + candidate.rect.width / 2;
       const cy = candidate.rect.top + candidate.rect.height / 2;
       const dist = (x - cx) ** 2 + (y - cy) ** 2;
@@ -314,7 +347,7 @@ function bookmarkItemMarkup(item) {
   const icon = resolveIcon(item);
   const polarityAttr = icon.polarity ? ` data-icon-polarity="${icon.polarity}"` : '';
   return `
-    <button type="button" class="nav-item bookmark-link" data-bookmark-id="${escapeHtml(item.id)}" title="${escapeHtml(item.title)}">
+    <button type="button" class="nav-item bookmark-link" data-bookmark-id="${escapeHtml(item.id)}" title="${escapeHtml(item.title)}" ${state.view === 'browse' ? 'draggable="true"' : ''}>
       <div class="nav-icon">
         <div class="nav-letter" data-icon-url="${escapeHtml(icon.url)}" data-icon-host="${escapeHtml(iconHost(item.url))}"${polarityAttr} style="${style.vars}">${escapeHtml(letter)}</div>
       </div>
@@ -347,7 +380,7 @@ function renderBrowse() {
 
   for (const category of categories) {
     const items = visibleItems.filter((item) => item.category === category.id);
-    const isOpen = state.settings.autoExpandGroups || state.expanded.has(category.id);
+    const isOpen = state.expanded.has(category.id);
     parts.push(`
       <section class="category ${isOpen ? '' : 'collapsed'}" data-category="${escapeHtml(category.id)}">
         <div class="category-heading">
@@ -372,7 +405,7 @@ function renderBrowse() {
   if (state.bookmarkTree) {
     const folder = currentBookmarkFolder();
     const bookmarkItems = toRenderItems(folder.children);
-    const isOpen = state.settings.autoExpandGroups || state.expanded.has(BOOKMARKS_CATEGORY_ID);
+    const isOpen = state.expanded.has(BOOKMARKS_CATEGORY_ID);
     bookmarkHtml.push(`
       <section class="category category-bookmarks ${isOpen ? '' : 'collapsed'}">
         <div class="category-heading">
@@ -393,22 +426,11 @@ function renderBrowse() {
       </section>`);
   }
 
-  const addCategoryHtml = `
-    <section class="category">
-      <button type="button" class="category-header" id="add-category-btn">
-        <svg class="category-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <line x1="12" y1="5" x2="12" y2="19" stroke-linecap="round"/>
-          <line x1="5" y1="12" x2="19" y2="12" stroke-linecap="round"/>
-        </svg>
-        <span>新建分类</span>
-      </button>
-    </section>`;
-
-  // 书签分类插到队首（第一个）或队尾（最后一个，仍在"新建分类"之前）
+  // 「新建分类」已移到顶栏；列表里只放真实分类与书签虚拟分类
   const bm = bookmarkHtml.join('');
   const finalParts = state.settings.bookmarkPosition === 'last'
-    ? [...parts, bm, addCategoryHtml]
-    : [bm, ...parts, addCategoryHtml];
+    ? [...parts, bm]
+    : [bm, ...parts];
 
   el.viewRoot.innerHTML = finalParts.join('');
   observeIcons(el.viewRoot);
@@ -508,7 +530,44 @@ function renderView() {
   else renderBrowse();
 }
 
+function sendRuntimeMessage(message) {
+  return new Promise((resolve) => {
+    try {
+      const result = chrome.runtime.sendMessage(message);
+      if (result && typeof result.then === 'function') result.then(resolve).catch(() => resolve({ ok: false }));
+      else resolve(result);
+    } catch (error) {
+      resolve({ ok: false });
+    }
+  });
+}
+
+async function refreshSyncStatus() {
+  const status = await sendRuntimeMessage({ type: 'sync-status' });
+  if (!status || typeof status.enabled !== 'boolean') return;
+  state.syncSettings = {
+    ...state.syncSettings,
+    enabled: status.enabled,
+    gistId: status.gistId,
+    intervalMinutes: status.intervalMinutes,
+  };
+  state.syncStatus = {
+    lastSyncAt: status.lastSyncAt,
+    lastError: status.lastError,
+    dirty: status.dirty,
+    revision: status.revision,
+  };
+  if (state.settingsOpen) renderSettings();
+}
+
 function renderSettings() {
+  const syncCfg = state.syncSettings || { enabled: false, token: '', gistId: '', intervalMinutes: 30 };
+  const syncSt = state.syncStatus || { lastSyncAt: 0, lastError: '', dirty: false, revision: 0 };
+  const syncStatusText = syncSt.lastError
+    ? `上次同步失败：${syncSt.lastError}`
+    : syncSt.lastSyncAt
+      ? `上次同步：${new Date(syncSt.lastSyncAt).toLocaleString()}`
+      : '尚未同步';
   el.settingsPanel.innerHTML = `
     <h2>设置</h2>
     <div class="settings-row">
@@ -517,13 +576,6 @@ function renderSettings() {
         <small>搜索内容为网址时，允许直接点击打开</small>
       </div>
       <button type="button" id="toggle-url-direct" class="switch" role="switch" aria-checked="${state.settings.enableUrlDirect}" aria-label="允许网址直达"></button>
-    </div>
-    <div class="settings-row">
-      <div class="settings-label">
-        <strong>分组自动展开</strong>
-        <small>开启：始终展开；关闭：默认折叠，记住各分组状态</small>
-      </div>
-      <button type="button" id="toggle-auto-expand" class="switch" role="switch" aria-checked="${state.settings.autoExpandGroups}" aria-label="分组自动展开"></button>
     </div>
     <div class="settings-row">
       <div class="settings-label">
@@ -586,16 +638,41 @@ function renderSettings() {
         </div>
       </div>
     </div>
-    <div class="settings-row">
+    <div class="settings-row compact">
       <div class="settings-label">
         <strong>组合快捷键</strong>
-        <small>打开侧栏：${escapeHtml(state.shortcut || '未设置')}<br>添加导航：${escapeHtml(state.addPageShortcut || '未设置')}</small>
+        <small>打开侧栏 ${escapeHtml(state.shortcut || '未设置')} · 添加导航 ${escapeHtml(state.addPageShortcut || '未设置')}</small>
       </div>
       <button type="button" id="edit-shortcut-btn" class="btn shortcut-btn">修改</button>
     </div>
     <div class="settings-row">
       <div class="settings-label">
-        <strong>数据备份</strong>
+        <strong>Github Gist同步</strong>
+        <small>同步分类、导航与设置选项，不涉及导航图标与浏览器书签</small>
+      </div>
+      <button type="button" id="toggle-gist-sync" class="switch" role="switch" aria-checked="${syncCfg.enabled}" aria-label="启用 Gist 同步"></button>
+    </div>
+    <div class="sync-config">
+      <input type="password" id="sync-token" placeholder="GitHub Token（gist 权限）" value="${escapeHtml(syncCfg.token)}" autocomplete="off" aria-label="GitHub Token">
+      <input type="text" id="sync-gist-id" placeholder="Gist ID（留空则自动创建私有 Gist）" value="${escapeHtml(syncCfg.gistId)}" autocomplete="off" aria-label="Gist ID">
+      <div class="sync-select-row">
+        <select id="sync-interval" aria-label="同步间隔">
+          ${[5, 15, 30, 60].map((n) => `<option value="${n}" ${syncCfg.intervalMinutes === n ? 'selected' : ''}>每 ${n} 分钟</option>`).join('')}
+        </select>
+        <select id="sync-mode" aria-label="首次连接方式">
+          <option value="local">以本地为准覆盖远端</option>
+          <option value="remote">以远端为准覆盖本地</option>
+        </select>
+      </div>
+      <div class="sync-status ${syncSt.lastError ? 'error' : ''}">${escapeHtml(syncStatusText)}${syncSt.dirty ? ' · 有本地改动待同步' : ''}</div>
+      <div class="sync-actions">
+        <button type="button" id="sync-save-btn" class="btn">保存并连接</button>
+        <button type="button" id="sync-now-btn" class="btn">立即同步</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <div class="settings-label">
+        <strong>离线数据备份</strong>
         <small>JSON：不包含上传图片与图标缓存</small>
       </div>
       <div class="backup-actions">
@@ -1289,17 +1366,26 @@ async function refresh() {
   const bookmarkPathPromise = statePromise.then((loaded) =>
     loaded.settings.rememberBookmarkPath ? loadBookmarkPath() : []
   );
-  const [loaded, expanded, bookmarkTree, bookmarkPath] = await Promise.all([
+  const [loaded, expanded, bookmarkTree, bookmarkPath, , syncSettings, syncState] = await Promise.all([
     statePromise,
     loadExpanded(),
     loadBookmarkTree(),
     bookmarkPathPromise,
-    hydrateFromStorage(), // 高清图标缓存随其他数据并行读入内存，渲染即可命中
+    hydrateFromStorage(), // 高清图标缓存随其他数据并行读入内存，渲染即可命中（结果无需使用）
+    loadSyncSettings(),
+    loadSyncState(),
   ]);
 
   state.categories = loaded.categories;
   state.navItems = loaded.navItems;
   state.settings = loaded.settings;
+  state.syncSettings = syncSettings;
+  state.syncStatus = {
+    lastSyncAt: syncState.lastSyncAt,
+    lastError: syncState.lastError,
+    dirty: syncState.dirty,
+    revision: syncState.revision,
+  };
   // 老数据可能缺 themePresetId 或与 themeColor 不一致（如之前存的自定义色）：
   // 校验一次，避免错误高亮某个预设
   const matchedPreset = PRESET_COLORS.find((c) => c.id === state.settings.themePresetId);
@@ -1457,19 +1543,10 @@ el.viewRoot.addEventListener('click', (event) => {
     const section = toggleBtn.closest('.category');
     const willOpen = section.classList.contains('collapsed');
     section.classList.toggle('collapsed');
-    if (state.settings.autoExpandGroups) {
-      // 自动展开模式：本次视觉切换即可，不改持久化（下次仍全展开）
-      return;
-    }
-    // 记住状态模式：记录用户主动展开/折叠
+    // 记录用户主动展开/折叠（默认全部折叠）
     if (willOpen) state.expanded.add(id);
     else state.expanded.delete(id);
     saveExpanded(state.expanded);
-    return;
-  }
-
-  if (event.target.closest('#add-category-btn')) {
-    openCategoryForm();
     return;
   }
 
@@ -1583,12 +1660,14 @@ function clearFlipStyles() {
 function resetDragSession() {
   dragSession.type = null;
   dragSession.dragId = null;
+  dragSession.bookmark = null;
   dragSession.slotKey = null;
   dragGeometry.grids = [];
   dragGeometry.sections = [];
   clearDropTarget();
   clearDropHighlight();
   clearDropSlot();
+  dropSlot.classList.remove('copy-mode');
   clearFlipStyles();
   el.viewRoot.querySelectorAll('.dragging').forEach((node) => node.classList.remove('dragging'));
   // 销毁分组拖拽的自定义拖影元素，避免残留
@@ -1619,28 +1698,48 @@ function itemDropIsNoop(dragId, targetCategory, targetId, position) {
   ));
 }
 
+// 书签是虚拟分组、不可作为落点；目标必须是真实存在的普通分类。
+function bookmarkDropIsNoop(targetCategory) {
+  return !targetCategory || !state.categories.some((category) => category.id === targetCategory);
+}
+
 el.viewRoot.addEventListener('dragstart', (event) => {
   if (state.view !== 'browse') { event.preventDefault(); return; }
   let type;
   let dragId;
   let source;
+  let bookmark = null;
   const header = event.target.closest('.category-header[data-category]');
   if (header) {
     type = 'category';
     dragId = header.dataset.category;
     source = header;
   } else {
-    const navItem = event.target.closest('.nav-item[data-id]');
-    if (!navItem) { event.preventDefault(); return; }
-    type = 'item';
-    dragId = navItem.dataset.id;
-    source = navItem;
+    // 书签链接是只读项：拖它是「复制」而非「移动」，需单独记录标题和网址
+    const bookmarkLink = event.target.closest('.bookmark-link[data-bookmark-id]');
+    if (bookmarkLink) {
+      const node = state.bookmarkTree && flattenBookmarks(state.bookmarkTree)
+        .find((entry) => String(entry.id) === bookmarkLink.dataset.bookmarkId);
+      if (!node || !node.url) { event.preventDefault(); return; }
+      type = 'bookmark';
+      dragId = bookmarkLink.dataset.bookmarkId;
+      bookmark = { title: node.title, url: node.url };
+      source = bookmarkLink;
+    } else {
+      const navItem = event.target.closest('.nav-item[data-id]');
+      if (!navItem) { event.preventDefault(); return; }
+      type = 'item';
+      dragId = navItem.dataset.id;
+      source = navItem;
+    }
   }
   dragSession.type = type;
   dragSession.dragId = dragId;
+  dragSession.bookmark = bookmark;
   dragSession.slotKey = null;
-  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.effectAllowed = type === 'bookmark' ? 'copy' : 'move';
   event.dataTransfer.setData('text/plain', dragId || '');
+  dropSlot.classList.toggle('copy-mode', type === 'bookmark');
   // 在任何视觉改动前冻结几何快照，供 dragover 稳定判断落点
   captureDragGeometry();
   // 自定义拖影：
@@ -1672,7 +1771,7 @@ el.viewRoot.addEventListener('dragstart', (event) => {
 el.viewRoot.addEventListener('dragover', (event) => {
   if (!dragSession.type) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = 'move';
+  event.dataTransfer.dropEffect = dragSession.type === 'bookmark' ? 'copy' : 'move';
 
   // 只基于冻结快照判断落点，不读取实时布局，因此空位的插入/移除不会影响判断。
   const { section, grid, item } = hitTestFromSnapshot(event.clientX, event.clientY);
@@ -1730,7 +1829,9 @@ el.viewRoot.addEventListener('dragover', (event) => {
   // 拖回原位/无实际变化时不显示高亮/空位，避免"蓝色框出现却不动"的错觉。
   const isNoop = dragSession.type === 'category'
     ? categoryDropIsNoop(dragSession.dragId, targetId, position)
-    : itemDropIsNoop(dragSession.dragId, targetCategory, targetId, position);
+    : dragSession.type === 'bookmark'
+      ? bookmarkDropIsNoop(targetCategory)
+      : itemDropIsNoop(dragSession.dragId, targetCategory, targetId, position);
   if (isNoop) {
     clearDropTarget();
     clearDropHighlight();
@@ -1766,7 +1867,7 @@ el.viewRoot.addEventListener('dragover', (event) => {
 el.viewRoot.addEventListener('drop', async (event) => {
   if (!dragSession.type) return;
   event.preventDefault();
-  const { type, dragId, targetId, targetCategory, position } = dragSession;
+  const { type, dragId, bookmark, targetId, targetCategory, position } = dragSession;
 
   // 关键：在任何 await 之前同步清空会话与视觉。否则 dragend 先于本 handler
   // 的 await 恢复触发时，视觉节点可能残留在重建后的 DOM 上。
@@ -1781,12 +1882,51 @@ el.viewRoot.addEventListener('drop', async (event) => {
     return;
   }
 
+  // 书签 → 普通分组：复制为新导航项，浏览器书签本身不受影响
+  if (type === 'bookmark' && targetCategory) {
+    if (!bookmark || !bookmark.url || bookmarkDropIsNoop(targetCategory)) return;
+    const target = state.categories.find((category) => category.id === targetCategory);
+    const targetName = target ? target.name : '目标分组';
+    const normalizedUrl = normalizeUrl(bookmark.url);
+    if (!normalizedUrl) return;
+    const duplicated = state.navItems.some((entry) => (
+      entry.category === targetCategory && normalizeUrl(entry.url) === normalizedUrl
+    ));
+    if (duplicated) {
+      toast(`「${bookmark.title}」已在「${targetName}」中`);
+      return;
+    }
+    const newItem = {
+      id: uid(),
+      title: bookmark.title,
+      url: bookmark.url,
+      category: targetCategory,
+      icon: { type: 'auto' },
+      isBuiltin: false,
+    };
+    state.navItems = insertNavItem(state.navItems, newItem, targetCategory, targetId, position);
+    await saveAllNavItems(state.navItems);
+    const wasCollapsed = !state.expanded.has(targetCategory);
+    if (wasCollapsed) {
+      state.expanded.add(targetCategory);
+      await saveExpanded(state.expanded);
+    }
+    // 状态已同步，直接重绘即可；不要走 refresh()——后者会 preloadHighRes
+    // 所有自定义 auto 项，导致每复制一次就重查一遍全部分组的图标。
+    renderView();
+    // 仅对新复制的这一项后台补取高清图标：fire-and-forget，结果到达后增量回填。
+    // 不 await，避免拖拽落点的交互反馈被最长 8s 的图标请求阻塞。
+    void preloadHighRes([newItem.url], upgradeIconsForHost);
+    toast(wasCollapsed ? `已复制到「${targetName}」并展开分类` : `已复制到「${targetName}」`);
+    return;
+  }
+
   if (type === 'item' && targetCategory) {
     if (itemDropIsNoop(dragId, targetCategory, targetId, position)) return;
     state.navItems = moveNavItem(state.navItems, dragId, targetCategory, targetId, position);
     await saveAllNavItems(state.navItems);
-    const wasCollapsed = !state.expanded.has(targetCategory) && !state.settings.autoExpandGroups;
-    if (wasCollapsed && !state.settings.autoExpandGroups) {
+    const wasCollapsed = !state.expanded.has(targetCategory);
+    if (wasCollapsed) {
       state.expanded.add(targetCategory);
       await saveExpanded(state.expanded);
     }
@@ -1798,6 +1938,13 @@ el.viewRoot.addEventListener('drop', async (event) => {
 document.addEventListener('dragend', resetDragSession);
 
 document.addEventListener('click', (event) => {
+  // 「新建分类」在顶栏，不在 viewRoot 内，因此由 document 级监听处理
+  if (event.target.closest('#add-category-btn')) {
+    if (state.settingsOpen) closeSettings();
+    closeMenu();
+    openCategoryForm();
+    return;
+  }
   if (!event.target.closest('.context-menu')) closeMenu();
   if (event.target.closest('[data-close-modal]')) closeModal();
   // 点遮罩关闭弹框；填写中的导航表单与批量获取面板不因点遮罩关闭，
@@ -1824,6 +1971,40 @@ document.addEventListener('keydown', (event) => {
 });
 
 el.settingsPanel.addEventListener('click', async (event) => {
+  if (event.target.closest('#toggle-gist-sync')) {
+    const enabled = !state.syncSettings.enabled;
+    const next = await sendRuntimeMessage({ type: 'sync-config', settings: { enabled } });
+    if (next && typeof next.enabled === 'boolean') {
+      state.syncSettings = { ...state.syncSettings, enabled: next.enabled };
+    }
+    renderSettings();
+    return;
+  }
+  if (event.target.closest('#sync-save-btn')) {
+    const token = (document.getElementById('sync-token')?.value || '').trim();
+    const gistId = (document.getElementById('sync-gist-id')?.value || '').trim();
+    const intervalMinutes = Number(document.getElementById('sync-interval')?.value) || 30;
+    const mode = document.getElementById('sync-mode')?.value === 'remote' ? 'remote' : 'local';
+    const configured = await sendRuntimeMessage({ type: 'sync-config', settings: { token, gistId, intervalMinutes } });
+    if (!configured || configured.ok === false) { toast('保存同步配置失败'); return; }
+    state.syncSettings = { ...state.syncSettings, ...configured };
+    if (token) {
+      const result = await sendRuntimeMessage({ type: 'sync-setup', token, gistId, mode });
+      toast(result && result.ok
+        ? (result.gistId ? `已连接 Gist ${result.gistId.slice(0, 8)}…` : '已连接 Gist')
+        : ((result && result.message) || '连接 Gist 失败'));
+    }
+    await refreshSyncStatus();
+    return;
+  }
+  if (event.target.closest('#sync-now-btn')) {
+    const result = await sendRuntimeMessage({ type: 'sync-now' });
+    toast(result && result.ok
+      ? (result.pushed ? '同步完成：已上传' : '同步完成：已是最新')
+      : ((result && result.message) || '同步失败'));
+    await refreshSyncStatus();
+    return;
+  }
   // 取色器浮层：点击彩虹环按钮切换展开；✕ 关闭；点面板其它处收起
   if (event.target.closest('#theme-picker-btn')) {
     state.huePickerOpen = !state.huePickerOpen;
@@ -1857,17 +2038,6 @@ el.settingsPanel.addEventListener('click', async (event) => {
   }
   if (event.target.closest('#toggle-url-direct')) {
     state.settings.enableUrlDirect = !state.settings.enableUrlDirect;
-    await saveSettings(state.settings);
-    renderSettings();
-    renderView();
-    return;
-  }
-  if (event.target.closest('#toggle-auto-expand')) {
-    state.settings.autoExpandGroups = !state.settings.autoExpandGroups;
-    if (!state.settings.autoExpandGroups) {
-      // 切回「记住状态」：加载之前保存的展开状态（默认为空=全折叠）
-      state.expanded = await loadExpanded();
-    }
     await saveSettings(state.settings);
     renderSettings();
     renderView();
@@ -1974,6 +2144,8 @@ chrome.runtime.onMessage.addListener((message) => {
   } else if (message.type === 'add-current-page') {
     chrome.storage.session.remove('pendingAdd').catch(() => {});
     addCurrentPage(message.payload);
+  } else if (message.type === 'sync-status-changed') {
+    void refreshSyncStatus();
   }
 });
 

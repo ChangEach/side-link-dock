@@ -1,6 +1,9 @@
 // Alt+N 使用浏览器保留命令 _execute_action，图标点击与快捷键统一由浏览器
 // 原生切换边栏。这样 sidePanel.open() 的用户手势由浏览器持有，避免
 // "may only be called in response to a user gesture" 错误导致快捷键无响应。
+import { loadSyncSettings, saveSyncSettings } from './sidepanel/components/storage.js';
+import { syncNow, setupGist, getSyncStatus } from './sidepanel/components/gist-sync.js';
+
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((error) => console.error('[bg] setPanelBehavior failed', error));
@@ -62,4 +65,101 @@ chrome.commands.onCommand.addListener((command) => {
   chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
     deliverCurrentPage(tab);
   });
+});
+
+// ===== Gist 同步：后台调度 =====
+const SYNC_ALARM = 'side-link-dock-sync';
+const DEBOUNCE_ALARM = 'side-link-dock-sync-debounce';
+
+async function broadcast(message) {
+  try {
+    const result = chrome.runtime.sendMessage(message);
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch (error) {
+    // 边栏未打开时没有接收者，忽略
+  }
+}
+
+async function ensureSyncAlarm() {
+  const settings = await loadSyncSettings();
+  if (!settings.enabled) {
+    await chrome.alarms.clear(SYNC_ALARM);
+    return;
+  }
+  const minutes = Math.max(1, Number(settings.intervalMinutes) || 15);
+  const existing = await chrome.alarms.get(SYNC_ALARM);
+  if (!existing || Math.abs((existing.periodInMinutes || 0) - minutes) > 0.01) {
+    await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: minutes });
+  }
+}
+
+async function runSync(reason = 'auto') {
+  const result = await syncNow();
+  await broadcast({ type: 'sync-status-changed', result, reason });
+  return result;
+}
+
+chrome.runtime.onInstalled.addListener(() => { void ensureSyncAlarm(); });
+chrome.runtime.onStartup.addListener(() => { void ensureSyncAlarm(); });
+void ensureSyncAlarm();
+
+// 本地数据变化：用一次性 alarm 做防抖；SW 被回收后闹钟仍然存在
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (changes.syncSettings) void ensureSyncAlarm();
+  const dataChanged = ['categories', 'navItems', 'settings'].some((key) => {
+    const change = changes[key];
+    return Boolean(change) && JSON.stringify(change.oldValue) !== JSON.stringify(change.newValue);
+  });
+  if (!dataChanged) return;
+  chrome.storage.local.get('syncState', ({ syncState }) => {
+    if (syncState && syncState.applyingRemote) return;
+    chrome.alarms.create(DEBOUNCE_ALARM, { when: Date.now() + 30000 });
+  });
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SYNC_ALARM) void runSync('alarm');
+  else if (alarm.name === DEBOUNCE_ALARM) void runSync('change');
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message.type !== 'string') return false;
+  if (message.type === 'sync-now') {
+    runSync('manual').then(sendResponse).catch((error) => {
+      sendResponse({ ok: false, code: 'api', message: error && error.message ? error.message : '同步失败' });
+    });
+    return true;
+  }
+  if (message.type === 'sync-status') {
+    getSyncStatus().then(sendResponse).catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message.type === 'sync-config') {
+    loadSyncSettings()
+      .then((current) => saveSyncSettings({ ...current, ...(message.settings || {}) }))
+      .then(async (next) => {
+        await ensureSyncAlarm();
+        return next;
+      })
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message.type === 'sync-setup') {
+    setupGist(message)
+      .then(async (result) => {
+        await ensureSyncAlarm();
+        await broadcast({ type: 'sync-status-changed', result });
+        return result;
+      })
+      .then(sendResponse)
+      .catch((error) => sendResponse({
+        ok: false,
+        code: error && error.code ? error.code : 'api',
+        message: error && error.message ? error.message : '连接失败',
+      }));
+    return true;
+  }
+  return false;
 });

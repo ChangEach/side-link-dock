@@ -67,6 +67,7 @@
     h2 .num { color: var(--accent); font-variant-numeric: tabular-nums; margin-right: 8px; }
 
     .shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .shots.single { grid-template-columns: 1fr; }
     .shot { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
     .shot img { width: 100%; height: auto; display: block; }
     .shot figcaption { padding: 10px 12px; font-size: .85rem; color: var(--fg-muted); text-align: center; border-top: 1px solid var(--border); }
@@ -107,16 +108,15 @@
     <div class="wrap">
       <img class="logo" src="icons/icon128.png" alt="Side Link Dock 图标">
       <h1>Side Link Dock</h1>
-      <p class="tagline">把常用网址与浏览器书签收进侧边栏。点开即用，可搜索、可分组、可拖拽排序，图标与主题都能自定义。</p>
+      <p class="tagline">把常用网址与浏览器书签收进侧边栏。点开即用，可搜索、分组、拖拽排序；图标与主题均可自定义。</p>
       <div class="badges">
         <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License MIT">
-        <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" alt="version 1.0.0">
+        <img src="https://img.shields.io/badge/version-v1.1.0-blue.svg" alt="version v1.1.0">
         <img src="https://img.shields.io/badge/Manifest-V3-green.svg" alt="Manifest V3">
-        <img src="https://img.shields.io/badge/platform-Edge-blueviolet.svg" alt="Edge">
       </div>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/ChangEach/side-link-dock">查看 GitHub 仓库</a>
-        <a class="btn" href="https://github.com/ChangEach/side-link-dock/archive/refs/heads/main.zip">下载源码 ZIP</a>
+        <a class="btn primary" href="https://microsoftedge.microsoft.com/addons/detail/keplgeoaaghghkknblbfhbkbghejdhoc">从 Edge 加载项商店安装</a>
+        <a class="btn" href="https://github.com/ChangEach/side-link-dock">查看 GitHub 仓库</a>
       </div>
     </div>
   </header>
@@ -124,11 +124,8 @@
   <section>
     <div class="wrap">
       <h2><span class="num">01</span>界面预览</h2>
-      <div class="shots">
-        <figure class="shot"><img src="docs/screenshots/01-main.png" alt="侧边栏主界面"><figcaption>侧边栏主界面</figcaption></figure>
-        <figure class="shot"><img src="docs/screenshots/02-search.png" alt="搜索与拼音匹配"><figcaption>搜索与拼音匹配</figcaption></figure>
-        <figure class="shot"><img src="docs/screenshots/03-settings.png" alt="设置面板"><figcaption>设置面板</figcaption></figure>
-        <figure class="shot"><img src="docs/screenshots/04-dark.png" alt="深色主题"><figcaption>深色主题</figcaption></figure>
+      <div class="shots single">
+        <figure class="shot"><img src="docs/screenshots/00-all.png" alt="Side Link Dock 功能展示"><figcaption>功能展示</figcaption></figure>
       </div>
     </div>
   </section>
@@ -137,12 +134,14 @@
     <div class="wrap">
       <h2><span class="num">02</span>功能特性</h2>
       <div class="features">
-        <div class="feature"><div class="ico">🧭</div><h3>导航与分组</h3><p>按分类整理网址，拖拽排序、跨组移动，删除后可撤销。</p></div>
-        <div class="feature"><div class="ico">🔖</div><h3>我的书签</h3><p>只读接入浏览器书签树，支持文件夹下钻与面包屑返回。</p></div>
-        <div class="feature"><div class="ico">🔍</div><h3>智能搜索</h3><p>名称 / 网址实时搜索，支持拼音首字母，键盘上下选择、回车打开。</p></div>
-        <div class="feature"><div class="ico">🎨</div><h3>图标系统</h3><p>上传 / 高清 / 内置 favicon / 首字母四级来源，纯色 SVG 自动适配明暗主题。</p></div>
-        <div class="feature"><div class="ico">🌗</div><h3>主题外观</h3><p>15 组预设主题色 + 自定义取色器，三档图标尺寸，跟随系统明暗。</p></div>
-        <div class="feature"><div class="ico">💾</div><h3>数据与安全</h3><p>JSON 导入导出，数据全部本地存储，不收集、不上传任何用户信息。</p></div>
+        <div class="feature"><div class="ico">🧭</div><h3>侧边栏导航</h3><p>分类整理网址，点击即开；新建、编辑、删除、折叠与拖拽排序。</p></div>
+        <div class="feature"><div class="ico">🔍</div><h3>搜索</h3><p>名称 / 网址实时搜索，支持拼音首字母、方向键选择与网址直达。</p></div>
+        <div class="feature"><div class="ico">🔖</div><h3>我的书签</h3><p>只读接入书签树，支持下钻、面包屑返回，可拖拽复制为导航项。</p></div>
+        <div class="feature"><div class="ico">🎨</div><h3>图标</h3><p>四级图标来源，纯色 SVG 自动适配明暗主题。</p></div>
+        <div class="feature"><div class="ico">🌗</div><h3>外观</h3><p>15 组预设主题色 + 自定义取色，三档图标尺寸，跟随系统明暗。</p></div>
+        <div class="feature"><div class="ico">⌨️</div><h3>快捷键</h3><p><kbd>Alt</kbd> + <kbd>N</kbd> 打开侧栏，<kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> 添加当前页。</p></div>
+        <div class="feature"><div class="ico">💾</div><h3>离线数据备份</h3><p>JSON 导出 / 导入，便于备份与迁移。</p></div>
+        <div class="feature"><div class="ico">☁️</div><h3>GitHub Gist 同步</h3><p>可选；私有 Gist 同步分类、导航与设置，LWW + 墓碑处理冲突。<a href="docs/GIST_SYNC_GUIDE.md">查看指南</a></p></div>
       </div>
     </div>
   </section>
@@ -150,7 +149,7 @@
   <section>
     <div class="wrap">
       <h2><span class="num">03</span>安装</h2>
-      <p>Edge 用户可直接在 <b>Microsoft Edge 加载项商店</b>搜索「Side Link Dock」安装。本扩展目前仅在 Edge 商店发布，Chrome 用户请通过下方开发者模式加载（扩展兼容 Chromium 内核，可正常运行）。</p>
+      <p>Edge 用户可在 <b>Microsoft Edge 加载项商店</b>搜索「Side Link Dock」安装；如果搜索不到，请直接访问 <a href="https://microsoftedge.microsoft.com/addons/detail/keplgeoaaghghkknblbfhbkbghejdhoc">扩展详情页</a>。Chrome 用户请通过下方开发者模式加载（扩展兼容 Chromium 内核，可正常运行）。</p>
       <ol class="steps">
         <li>下载或克隆本仓库到本地。</li>
         <li>Chrome 打开 <code>chrome://extensions</code>，Edge 打开 <code>edge://extensions</code>。</li>
@@ -158,7 +157,7 @@
         <li>点击「加载已解压的扩展程序」，选择仓库根目录（含 <code>manifest.json</code> 的那一层）。</li>
         <li>点击工具栏图标打开侧边栏；快捷键可在 <code>chrome://extensions/shortcuts</code>（Edge 为 <code>edge://extensions/shortcuts</code>）修改。</li>
       </ol>
-      <div class="note">无需 npm install、无需打包。修改源码后回到扩展详情页点「重新加载」即可生效。</div>
+      <div class="note">无需构建、无第三方运行时依赖。修改源码后回到扩展详情页点「重新加载」即可生效。</div>
     </div>
   </section>
 
@@ -167,7 +166,7 @@
       <h2><span class="num">04</span>快捷键</h2>
       <div class="features">
         <div class="feature"><h3>打开 / 关闭侧边栏</h3><p><kbd>Alt</kbd> + <kbd>N</kbd>，或点击工具栏图标</p></div>
-        <div class="feature"><h3>添加当前页</h3><p><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd>，或侧边栏右上角 + 按钮</p></div>
+        <div class="feature"><h3>添加当前页</h3><p><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd>，或侧边栏右上角「书签 + 加号」按钮</p></div>
         <div class="feature"><h3>搜索导航</h3><p><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 清空</p></div>
       </div>
     </div>
@@ -175,7 +174,7 @@
 
   <footer>
     <div class="wrap">
-      <p>基于 <a href="https://github.com/ChangEach/side-link-dock">Side Link Dock</a> · <a href="privacy.html">Privacy Policy</a> · <a href="https://github.com/ChangEach/side-link-dock/blob/main/LICENSE">MIT License</a> © Side Link Dock contributors</p>
+      <p>基于 <a href="https://github.com/ChangEach/side-link-dock">Side Link Dock</a> · <a href="docs/GIST_SYNC_GUIDE.md">Gist 同步指南</a> · <a href="privacy.html">Privacy Policy</a> · <a href="https://github.com/ChangEach/side-link-dock/blob/main/LICENSE">MIT License</a> © Side Link Dock contributors</p>
       <p>纯原生 HTML + CSS + ES Module，Manifest V3，无构建步骤。</p>
     </div>
   </footer>

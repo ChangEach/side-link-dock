@@ -290,7 +290,8 @@ body {
 /* 导航拖拽插入空位：在 Grid 中占位，腾出真实空间，虚线框标示落点 */
 .drop-slot {
   position: relative;
-  min-height: calc(var(--icon-size) + 20px);
+  /* 与 .nav-item 实际高度一致：图标 + 6px gap + 17px 标题行高 */
+  min-height: calc(var(--icon-size) + 23px);
   border: 1.5px dashed var(--drop-border);
   border-radius: 14px;
   background: var(--drop-ring);
@@ -308,6 +309,17 @@ body {
   border-radius: 12px;
   background: var(--drop-bg);
   border: 1px solid var(--drop-border);
+}
+
+/* 从书签拖入时是复制而非移动，用「+」区分落点含义 */
+.drop-slot.copy-mode::after {
+  content: '+';
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  font-size: calc(var(--icon-size) / 2);
+  font-weight: 300;
+  line-height: 1;
 }
 
 .nav-item {
@@ -689,6 +701,8 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.settings-row.compact { padding: 7px 0; }
+
 .settings-label { flex: 1; }
 .settings-label strong { display: block; font-size: 13px; font-weight: 500; }
 .settings-label small { color: var(--text-secondary); font-size: 11px; }
@@ -879,6 +893,31 @@ body {
 }
 
 .backup-actions { flex: none; display: flex; gap: 8px; }
+
+.sync-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.sync-config input,
+.sync-config select {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text);
+  font-size: 12px;
+}
+.sync-select-row { display: flex; gap: 8px; }
+.sync-select-row select { flex: 1; width: 50%; min-width: 0; }
+.sync-status { font-size: 11px; color: var(--text-secondary); line-height: 1.5; }
+.sync-status.error { color: var(--danger); }
+.sync-actions { display: flex; gap: 8px; }
+.sync-actions .btn { flex: 1; }
 
 .settings-actions { margin-top: 20px; }
 

@@ -5,15 +5,68 @@ const KEYS = {
   schemaVersion: 'schemaVersion',
   bookmarkPath: 'bookmarkPath',
   expanded: 'expanded',
+  syncSettings: 'syncSettings',
+  syncState: 'syncState',
 };
 
 // v1：只存自定义项，内置项来自 default-nav.json（只读）
 // v2：内置数据物化到 storage，全部项均可增删改
 const SCHEMA_VERSION = 2;
 
-export const DEFAULT_BOOKMARK_POSITION = 'first';
+export const DEFAULT_BOOKMARK_POSITION = 'last';
 
-const DEFAULT_SETTINGS = { enableUrlDirect: true, iconSize: 36, rememberBookmarkPath: true, autoExpandGroups: false, bookmarkPosition: DEFAULT_BOOKMARK_POSITION, themeColor: '#0B57D0', themePresetId: 'default-blue' };
+const DEFAULT_SETTINGS = { enableUrlDirect: true, iconSize: 36, rememberBookmarkPath: true, bookmarkPosition: DEFAULT_BOOKMARK_POSITION, themeColor: '#0B57D0', themePresetId: 'default-blue' };
+
+export const TOMBSTONE_TTL = 30 * 24 * 60 * 60 * 1000; // 墓碑超过 30 天才可确认清理
+
+export const DEFAULT_SYNC_SETTINGS = {
+  enabled: false,
+  token: '',
+  gistId: '',
+  intervalMinutes: 30,
+};
+
+export function defaultSyncState() {
+  let deviceId = '';
+  try {
+    deviceId = globalThis.crypto && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : 'dev-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  } catch (error) {
+    deviceId = 'dev-' + Date.now();
+  }
+  return {
+    deviceId,
+    revision: 0,
+    lastSyncedRevision: 0,
+    syncEpoch: 1,
+    dirty: false,
+    applyingRemote: false,
+    entities: {},
+    tombstones: {},
+    lastSyncAt: 0,
+    lastError: '',
+    etag: '',
+    lockUntil: 0,
+  };
+}
+
+export function ensureSyncState(value) {
+  const base = defaultSyncState();
+  if (!value || typeof value !== 'object') return base;
+  return {
+    ...base,
+    ...value,
+    deviceId: value.deviceId || base.deviceId,
+    entities: value.entities && typeof value.entities === 'object' ? value.entities : {},
+    tombstones: value.tombstones && typeof value.tombstones === 'object' ? value.tombstones : {},
+  };
+}
+
+const categoryFingerprint = (item) => JSON.stringify([item.id, item.name, item.isBuiltin]);
+const navFingerprint = (item) => JSON.stringify([
+  item.id, item.title, item.url, item.category, item.icon || null, item.isBuiltin,
+]);
 
 async function loadDefaults() {
   try {
@@ -85,35 +138,131 @@ export async function loadState() {
   if (stored[KEYS.settings] && typeof stored[KEYS.settings] === 'object') {
     settings = { ...DEFAULT_SETTINGS, ...stored[KEYS.settings] };
   }
+  // 兼容旧配置：autoExpandGroups 已移除，统一按「全折叠 + 记住手动展开」处理。
+  // 之前开着自动展开的用户没有有效的手动展开状态，清掉旧记录确保全部折叠。
+  if (stored[KEYS.settings] && stored[KEYS.settings].autoExpandGroups === true) {
+    try {
+      await chrome.storage.local.set({ [KEYS.expanded]: [] });
+    } catch (error) {
+      console.error('[storage] 清除旧展开状态失败', error);
+    }
+  }
+  delete settings.autoExpandGroups;
 
   return { categories, navItems, settings };
 }
 
-export async function saveAllCategories(list) {
+// 本地写入时按 id diff 生成 LWW 元数据与墓碑；远端写回请走 writeRemoteData。
+async function stampAndSave(key, kind, list, fingerprint, label) {
   try {
-    await chrome.storage.local.set({ [KEYS.categories]: list });
+    const stored = await chrome.storage.local.get([key, KEYS.syncState]);
+    const oldList = Array.isArray(stored[key]) ? stored[key] : [];
+    const state = ensureSyncState(stored[KEYS.syncState]);
+    const now = Date.now();
+    const oldMap = new Map(oldList.map((item, index) => [item.id, { item, order: index }]));
+    const nextIds = new Set();
+
+    (list || []).forEach((item, index) => {
+      nextIds.add(item.id);
+      const prev = oldMap.get(item.id);
+      const changed = !prev || prev.order !== index || fingerprint(prev.item) !== fingerprint(item);
+      if (changed || !state.entities[item.id]) {
+        state.entities[item.id] = { kind, updatedAt: now, updatedBy: state.deviceId, order: index };
+      }
+      // 本地复活：清掉该 id 的墓碑
+      delete state.tombstones[item.id];
+    });
+    oldMap.forEach((prev, id) => {
+      if (nextIds.has(id)) return;
+      state.entities[id] = {
+        kind, updatedAt: now, updatedBy: state.deviceId, order: prev.order, deletedAt: now,
+      };
+      state.tombstones[id] = { id, kind, deletedAt: now, deviceId: state.deviceId };
+    });
+
+    state.dirty = true;
+    await chrome.storage.local.set({ [key]: list, [KEYS.syncState]: state });
   } catch (error) {
-    console.error('[storage] 保存分类失败', error);
+    console.error(`[storage] 保存${label}失败`, error);
     throw error;
   }
 }
 
+export async function saveAllCategories(list) {
+  await stampAndSave(KEYS.categories, 'category', list, categoryFingerprint, '分类');
+}
+
 export async function saveAllNavItems(list) {
-  try {
-    await chrome.storage.local.set({ [KEYS.navItems]: list });
-  } catch (error) {
-    console.error('[storage] 保存导航项失败', error);
-    throw error;
-  }
+  await stampAndSave(KEYS.navItems, 'nav', list, navFingerprint, '导航项');
 }
 
 export async function saveSettings(settings) {
   try {
-    await chrome.storage.local.set({ [KEYS.settings]: settings });
+    const stored = await chrome.storage.local.get(KEYS.syncState);
+    const state = ensureSyncState(stored[KEYS.syncState]);
+    const prev = stored[KEYS.syncState] && stored[KEYS.syncState].entities
+      ? stored[KEYS.syncState].entities.__settings__
+      : null;
+    const nextFingerprint = JSON.stringify(settings);
+    if (!prev || prev.fingerprint !== nextFingerprint) {
+      state.entities.__settings__ = {
+        kind: 'setting', updatedAt: Date.now(), updatedBy: state.deviceId,
+        order: 0, fingerprint: nextFingerprint,
+      };
+      state.dirty = true;
+    }
+    await chrome.storage.local.set({ [KEYS.settings]: settings, [KEYS.syncState]: state });
   } catch (error) {
     console.error('[storage] 保存设置失败', error);
     throw error;
   }
+}
+
+export async function loadSyncSettings() {
+  try {
+    const result = await chrome.storage.local.get(KEYS.syncSettings);
+    return { ...DEFAULT_SYNC_SETTINGS, ...(result[KEYS.syncSettings] || {}) };
+  } catch (error) {
+    console.error('[storage] 读取同步设置失败', error);
+    return { ...DEFAULT_SYNC_SETTINGS };
+  }
+}
+
+export async function saveSyncSettings(settings) {
+  const next = { ...DEFAULT_SYNC_SETTINGS, ...settings };
+  await chrome.storage.local.set({ [KEYS.syncSettings]: next });
+  return next;
+}
+
+export async function loadSyncState() {
+  try {
+    const result = await chrome.storage.local.get(KEYS.syncState);
+    return ensureSyncState(result[KEYS.syncState]);
+  } catch (error) {
+    console.error('[storage] 读取同步状态失败', error);
+    return defaultSyncState();
+  }
+}
+
+export async function saveSyncState(state) {
+  const next = ensureSyncState(state);
+  await chrome.storage.local.set({ [KEYS.syncState]: next });
+  return next;
+}
+
+// 远端合并结果写回：避免被 stampAndSave 当成用户本地修改
+export async function writeRemoteData({ categories, navItems, settings, syncState }) {
+  const state = ensureSyncState(syncState);
+  state.applyingRemote = true;
+  await chrome.storage.local.set({
+    [KEYS.categories]: categories,
+    [KEYS.navItems]: navItems,
+    [KEYS.settings]: settings,
+    [KEYS.syncState]: state,
+  });
+  state.applyingRemote = false;
+  await chrome.storage.local.set({ [KEYS.syncState]: state });
+  return state;
 }
 
 export async function loadBookmarkPath() {
@@ -159,11 +308,9 @@ export async function resetToDefaults() {
   const categories = withBuiltin(defaults.categories, true);
   const navItems = withBuiltin(defaults.navItems, true);
   try {
-    await chrome.storage.local.set({
-      [KEYS.categories]: categories,
-      [KEYS.navItems]: navItems,
-      [KEYS.schemaVersion]: SCHEMA_VERSION,
-    });
+    await chrome.storage.local.set({ [KEYS.schemaVersion]: SCHEMA_VERSION });
+    await saveAllCategories(categories);
+    await saveAllNavItems(navItems);
   } catch (error) {
     console.error('[storage] 恢复默认失败', error);
     throw error;

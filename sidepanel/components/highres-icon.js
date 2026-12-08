@@ -20,6 +20,8 @@ import { forgetIcon } from './icon-observer.js';
 const API_BASE = 'https://favicondl.com/api/favicon';
 const TIMEOUT = 8000;
 const MAX_HOSTS = 40; // 单次预热最多处理的域名数，避免请求风暴
+const FAILURE_TTL = 10 * 60 * 1000; // 失败域名的负缓存时长，与 favicondl 兜底源缓存对齐
+const failedHosts = new Map(); // host -> 最近一次失败时间；避免刷新/拖拽后重复请求必失败的域名
 
 // pageUrl(normalized host) -> 本地 blob URL（指向 IndexedDB 中的图片）
 const memory = new Map();
@@ -193,6 +195,7 @@ export function fetchHighResUrl(pageUrl, force = false) {
     svgPolarity.delete(host);
     inflight.delete(host);
     generations.set(host, (generations.get(host) || 0) + 1);
+    failedHosts.delete(host); // 强制获取时清除负缓存，给用户重试机会
   }
   if (memory.has(host)) return Promise.resolve(memory.get(host));
   if (inflight.has(host)) return inflight.get(host);
@@ -200,6 +203,8 @@ export function fetchHighResUrl(pageUrl, force = false) {
   const token = generations.get(host) || 0;
   const controller = new AbortController();
   controllers.set(host, controller);
+  let succeeded = false;
+  let skippedByNegativeCache = false;
 
   const task = (async () => {
     const timer = setTimeout(() => controller.abort(), TIMEOUT);
@@ -211,7 +216,17 @@ export function fetchHighResUrl(pageUrl, force = false) {
       if (!force) {
         const blob = await getFaviconBlob(host);
         if (!isCurrent()) return null;
-        if (blob) return cacheBlob(host, blob);
+        if (blob) {
+          succeeded = true;
+          failedHosts.delete(host);
+          return cacheBlob(host, blob);
+        }
+        // 负缓存：刚失败过的域名在 TTL 内直接放弃，避免每次刷新/拖拽都重查
+        const failedAt = failedHosts.get(host);
+        if (failedAt && Date.now() - failedAt < FAILURE_TTL) {
+          skippedByNegativeCache = true; // 不要因命中负缓存而续期，否则 TTL 永远不过期
+          return null;
+        }
       }
       // 加时间戳绕过 favicondl 的 CDN 缓存，确保拿到最新结果
       const resp = await fetch(
@@ -223,6 +238,9 @@ export function fetchHighResUrl(pageUrl, force = false) {
       const data = await resp.json();
       if (!isCurrent()) return null;
       if (!data || data.ok === false) return null;
+      // 不要按 source 跳过 Google S2 / DuckDuckGo 兜底：这些源也可能返回可用图标
+      // （如 chat.deepseek.com 的 google_s2 代理返回 200 PNG）。是否可用以代理请求
+      // 结果为准；失败由下方的 failedHosts 负缓存抑制重复请求。
       // 直接采用 favicondl 的默认选择（proxyUrl/iconUrl）
       const proxyUrl = pickProxyUrl(data);
       if (!proxyUrl) return null;
@@ -241,6 +259,7 @@ export function fetchHighResUrl(pageUrl, force = false) {
       }
       await storeFaviconBlob(host, blob, polarity); // 同 key 覆盖，"再次获取"自动更新
       if (!isCurrent()) return null;
+      succeeded = true;
       return cacheBlob(host, blob, polarity);
     } catch (error) {
       return null;
@@ -249,6 +268,7 @@ export function fetchHighResUrl(pageUrl, force = false) {
       // 只删除自己注册的那条，避免 force 重发时旧请求误删新引用
       if (controllers.get(host) === controller) controllers.delete(host);
       if (inflight.get(host) === task) inflight.delete(host);
+      if (!succeeded && !skippedByNegativeCache) failedHosts.set(host, Date.now());
     }
   })();
 
@@ -340,6 +360,7 @@ export function clearHighRes(host) {
   controllers.delete(host);
   generations.set(host, (generations.get(host) || 0) + 1);
   inflight.delete(host);
+  failedHosts.delete(host);
   const old = memory.get(host);
   if (old && old.startsWith('blob:')) { URL.revokeObjectURL(old); forgetIcon(old); }
   memory.delete(host);

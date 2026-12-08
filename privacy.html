@@ -81,16 +81,21 @@
         <tr><td><code>favicon</code></td><td>Reads the browser's cached site icons for display.</td></tr>
         <tr><td><code>bookmarks</code></td><td>Read-only access to your bookmark tree to show the "My Bookmarks" category. Bookmarks are never modified or uploaded.</td></tr>
         <tr><td><code>tabs</code></td><td>Reads the title and URL of the active tab so you can add the current page as a navigation entry. No browsing history is read or stored.</td></tr>
+        <tr><td><code>alarms</code></td><td>Triggers the optional periodic Gist synchronization.</td></tr>
+        <tr><td><code>api.github.com</code></td><td>Only after you enable sync, reads and writes your navigation snapshot in your own private Gist.</td></tr>
       </tbody>
     </table>
 
     <h2>4. Third-party icon service</h2>
     <p>To provide sharper icons, the extension may request website icons from the public service <a href="https://favicondl.com/">favicondl.com</a>. Only the <strong>domain name</strong> of a site is sent (for example, <code>example.com</code>) — never your full browsing URL, personal information, or navigation data. If the service is unavailable, the extension falls back to the browser's built-in favicon.</p>
 
-    <h2>5. Data sharing</h2>
-    <p>We do not sell, share, or transfer your data to any third party. We do not use your data for advertising, analytics, profiling, or any purpose unrelated to the extension's single purpose. The extension has no accounts, no telemetry, and no remote code.</p>
+    <h2>5. Optional Gist sync</h2>
+    <p>Sync is off by default. If you enable it, the extension asks for a GitHub Personal Access Token with only the <code>gist</code> scope and stores it locally in <code>chrome.storage.local</code>. Your categories, navigation titles and URLs, settings, and deletion metadata are serialized into a JSON file inside a <strong>private Gist</strong> you own. Browser bookmarks, icon caches, browsing history, and your token are never written into the Gist. You can revoke the token or delete the Gist at any time.</p>
 
-    <h2>6. Contact</h2>
+    <h2>6. Data sharing</h2>
+    <p>We do not sell, share, or transfer your data to any third party. We do not use your data for advertising, analytics, profiling, or any purpose unrelated to the extension's single purpose. The extension has no accounts, no telemetry, and no remote code. The optional Gist sync described above is the only case where data leaves your device, and it goes only to GitHub under your own token.</p>
+
+    <h2>7. Contact</h2>
     <p>Questions about this policy can be raised via <a href="https://github.com/ChangEach/side-link-dock/issues">GitHub Issues</a>.</p>
   </main>
 
